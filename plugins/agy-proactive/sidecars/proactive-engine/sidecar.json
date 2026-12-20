@@ -1,0 +1,42 @@
+{
+  "command": "node",
+  "args": ["main.mjs"],
+  "restart_policy": "always",
+  "display_name": "Proactive Inbox (Sessions + Gmail)",
+  "description": "Zero-dependency Node.js background sidecar monitoring Antigravity sessions and Gmail for actionable items, reversible Gmail drafts, and 1-click session handoffs.",
+  "has_web_ui": true,
+  "agent_permissions": {
+    "allows_user_interactions": true
+  },
+  "sandbox": {
+    "read_only_paths": [
+      "${PLUGIN_ROOT}"
+    ],
+    "read_write_paths": [
+      "${PLUGIN_DATA}"
+    ],
+    "allowed_http_hosts": [
+      "127.0.0.1",
+      "localhost",
+      "gmail.googleapis.com",
+      "oauth2.googleapis.com",
+      "generativelanguage.googleapis.com"
+    ]
+  },
+  "ui_config": {
+    "display_name": "Proactive Inbox",
+    "views": [
+      {
+        "path": "/",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_SIDEBAR",
+        "title": "Proactive Inbox"
+      },
+      {
+        "path": "/?view=aux",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
+        "title": "Proactive",
+        "show_in_toolbar": true
+      }
+    ]
+  }
+}

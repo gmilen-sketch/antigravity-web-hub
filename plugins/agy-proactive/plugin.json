@@ -1,0 +1,22 @@
+{
+  "name": "agy-proactive",
+  "displayName": "Antigravity Proactive Inbox (Sessions + Gmail)",
+  "description": "Opt-in background proactive engine monitoring Antigravity sessions and Gmail with zero repo scanning, reversible Gmail Draft staging, SIDEBAR/AUX_PANE Inbox UI, fail-closed PreToolUse safety guards, and plain-English steering.",
+  "version": "1.8.1",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Show my ready Proactive Inbox items across Antigravity sessions and Gmail",
+    "Configure Proactive rules to prioritize direct unread emails and stalled sessions",
+    "Stage a reversible Gmail draft reply for the top urgent unread thread"
+  ],
+  "disabled": true,
+  "keywords": [
+    "proactive",
+    "sessions",
+    "gmail",
+    "inbox",
+    "drafts",
+    "sidecar-ui",
+    "autonomy-engine"
+  ]
+}

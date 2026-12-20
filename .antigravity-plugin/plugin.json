@@ -1,0 +1,26 @@
+{
+  "name": "antigravity-enterprise-autonomy",
+  "version": "3.12.0",
+  "category": "automation",
+  "description": "14-Pillar Clean-Room Enterprise Autonomy Engine, Bitemporal Knowledge Graph (OKF v0.3), 20 PD-Q Skills, 5 Native-Tool Subagents, 5 Core 2.40+ Strict protojson Lifecycle Hooks (PreInvocation + PostInvocation + Sentinel Pre/PostToolUse + v4.21 Stop Gate), Adaptive Surfacing & 8 <=64-Char FastMCP Servers for Antigravity Core 2.42.0+ & CLI 1.6.1+.",
+  "author": {
+    "name": "Google Cloud Open-Source Contributors"
+  },
+  "license": "MIT",
+  "repository": "https://example.com/antigravity-web-hub",
+  "homepage": "https://example.com/antigravity-web-hub#readme",
+  "keywords": [
+    "antigravity",
+    "autonomy-engine",
+    "knowledge-graph",
+    "mcp",
+    "hooks",
+    "vertex-ai",
+    "gemini-4"
+  ],
+  "skills": "skills",
+  "agents": "agents",
+  "rules": "rules",
+  "hooks": "hooks.json",
+  "mcpServers": "mcp_config.json"
+}

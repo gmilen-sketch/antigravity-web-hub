@@ -1,0 +1,10 @@
+{
+  "entries": [
+    {
+      "path": "agents",
+      "include_only": [
+        "proactive-chat"
+      ]
+    }
+  ]
+}

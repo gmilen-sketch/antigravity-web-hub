@@ -1,0 +1,28 @@
+{
+  "proactive-background-safety-guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "run_command|send_command_input|Bash|schedule|run_workflow|gmail_send_email|gmail_draft|gmail_create_draft|calendar_create|calendar_create_event|sheets_create|sheets_create_spreadsheet|write_file|write_to_file|edit_file|replace_file_content|multi_replace_file_content|invoke_subagent|call_mcp_tool|webview_browser|browser_.*|playwright.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh ../../src/hooks/run_hook_safe.sh allow ../../src/hooks/proactive_guard.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh ../../src/hooks/run_hook_safe.sh stop_open ../../src/hooks/proactive_session_auditor.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

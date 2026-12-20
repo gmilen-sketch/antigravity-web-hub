@@ -1,0 +1,56 @@
+{
+  "sentinel-policy-guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "read_file|view_file|multimodal_view_file|run_command|write_to_file|replace_file_content|write_file|edit_file|multi_replace_file_content|invoke_subagent|send_message|schedule|manage_subagents|manage_task|call_mcp_tool",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh ./src/hooks/run_hook_safe.sh allow sentinel_dispatch.py",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "read_file|view_file|run_command|call_mcp_tool|skill_search|edit_file|write_file|write_to_file|replace_file_content",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh ./src/hooks/run_hook_safe.sh pre_inv sentinel_dispatch.py --post-tool",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "knowledge-graph-grounding": {
+    "enabled": true,
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "/bin/sh ./src/hooks/run_hook_safe.sh pre_inv kg_pre_invocation_hook.py",
+        "timeout": 20
+      }
+    ]
+  },
+  "black-hat-completion-gate": {
+    "enabled": true,
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "/bin/sh ./src/hooks/run_hook_safe.sh pre_inv black_hat_in_progress_ux_hook.py",
+        "timeout": 10
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "/bin/sh ./src/hooks/run_hook_safe.sh stop agent_stop_black_hat_gate.py",
+        "timeout": 15
+      }
+    ]
+  }
+}

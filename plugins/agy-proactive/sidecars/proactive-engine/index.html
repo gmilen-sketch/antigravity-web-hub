@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Proactive Inbox (Session Audits + Opt-In Gmail)</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/preload.js"></script>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div class="title-wrap">
+        <span id="status-dot" class="status-dot"></span>
+        <h3 class="title">Proactive Inbox</h3>
+        <span class="badge" id="scope-badge">Sessions Only</span>
+      </div>
+      <div class="toolbar">
+        <button id="btn-scan" class="btn btn-primary" type="button">Scan now</button>
+        <button id="btn-pause" class="btn" type="button">Pause</button>
+        <button id="btn-rules" class="btn" type="button">Connectors &amp; Rules</button>
+      </div>
+    </div>
+
+    <div id="status-meta" class="muted" style="margin-bottom: 10px;">
+      Connecting to local Proactive sidecar...
+    </div>
+
+    <div id="rules-panel" class="panel hidden">
+      <div class="connector-box">
+        <label class="connector-toggle">
+          <input id="chk-gmail-connector" type="checkbox">
+          <span><strong>Gmail Connector (Opt-In)</strong> — Analyze unread emails requiring user action only (informational/FYI emails are automatically dropped)</span>
+        </label>
+        <label class="muted connector-sub">
+          <input id="chk-drafts" type="checkbox" checked>
+          Allow reversible Gmail drafts (never auto-send)
+        </label>
+      </div>
+      <div class="card-head" style="margin-top: 8px;">
+        <strong>Explicit Rules (read-only to background runs)</strong>
+      </div>
+      <textarea id="rules-input" placeholder="- Focus: incomplete coding sessions and action-required emails&#10;- Skip: newsletters"></textarea>
+      <div class="actions">
+        <div class="action-group">
+          <button id="btn-save-rules" class="btn btn-primary" type="button">Save Rules</button>
+          <button id="btn-clear-learned" class="btn" type="button">Clear Learned</button>
+        </div>
+        <span id="learned-summary" class="muted"></span>
+      </div>
+    </div>
+
+    <div class="tabs" id="tabs">
+      <button type="button" class="btn btn-tab active" data-tab="all">All</button>
+      <button type="button" class="btn btn-tab" data-tab="session">Sessions</button>
+      <button type="button" class="btn btn-tab" data-tab="gmail">Gmail</button>
+      <button type="button" class="btn btn-tab" data-tab="snoozed">Snoozed</button>
+      <button type="button" class="btn btn-tab" data-tab="resolved">Resolved</button>
+    </div>
+
+    <div id="items-list"></div>
+  </div>
+
+  <div id="undo-toast" class="toast hidden">
+    <span id="toast-msg"></span>
+    <button id="btn-undo" class="btn" type="button">Undo</button>
+  </div>
+
+  <script>
+    let snapshot = null;
+    let activeTab = 'all';
+    let lastUndoItemId = null;
+    let undoTimer = null;
+
+    function apiFetch(url, options) {
+      if (window.sidecar && typeof window.sidecar.fetch === 'function') {
+        return window.sidecar.fetch(url, options);
+      }
+      const headers = Object.assign({ 'Content-Type': 'application/json' }, (options && options.headers) || {});
+      return fetch(url, Object.assign({}, options || {}, { headers }));
+    }
+
+    function escapeHtml(s) {
+      return String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function showToast(msg, undoId) {
+      const el = document.getElementById('undo-toast');
+      document.getElementById('toast-msg').textContent = msg;
+      lastUndoItemId = undoId || null;
+      document.getElementById('btn-undo').style.display = undoId ? 'inline-block' : 'none';
+      el.classList.remove('hidden');
+      if (undoTimer) clearTimeout(undoTimer);
+      undoTimer = setTimeout(() => { el.classList.add('hidden'); }, 5000);
+    }
+
+    function render() {
+      if (!snapshot) return;
+      const gmailOn = Boolean(snapshot.gmailConnectorEnabled);
+      const dot = document.getElementById('status-dot');
+      dot.className = snapshot.paused ? 'status-dot paused' : 'status-dot';
+      document.getElementById('btn-pause').textContent = snapshot.paused ? 'Resume' : 'Pause';
+      document.getElementById('scope-badge').textContent = gmailOn ? 'Sessions + Gmail' : 'Sessions Only';
+      document.getElementById('chk-gmail-connector').checked = gmailOn;
+      document.getElementById('chk-drafts').checked = Boolean(snapshot.allowGmailDrafts);
+      document.getElementById('chk-drafts').disabled = !gmailOn;
+
+      const counts = snapshot.counts || { ready: 0, incompleteSessions: 0, snoozed: 0, resolved: 0 };
+      const lastScan = snapshot.lastScanIso ? ('Last scan ' + snapshot.lastScanIso) : 'Not scanned yet';
+      const presence = (snapshot.presence && snapshot.presence.state) || 'active';
+      document.getElementById('status-meta').textContent =
+        'Ready: ' + counts.ready +
+        ' | Incomplete Sessions: ' + (counts.incompleteSessions || 0) +
+        ' | Gmail: ' + (gmailOn ? 'On (Action-Only)' : 'Off') +
+        ' | Snoozed: ' + counts.snoozed +
+        ' | Resolved: ' + counts.resolved +
+        ' | Presence: ' + presence + ' | ' + lastScan;
+
+      if (snapshot.preferences) {
+        const inp = document.getElementById('rules-input');
+        if (document.activeElement !== inp) {
+          inp.value = snapshot.preferences.explicit_rules || '';
+        }
+        const skips = (snapshot.preferences.skip_terms || []).length;
+        document.getElementById('learned-summary').textContent = 'Learned suppressions: ' + skips;
+      }
+
+      const items = activeTab === 'resolved'
+        ? (snapshot.resolved || [])
+        : (snapshot.items || []).filter((item) => {
+            if (activeTab === 'snoozed') return item.status === 'snoozed';
+            if (item.status !== 'ready') return false;
+            if (activeTab === 'session') return item.source === 'session';
+            if (activeTab === 'gmail') return item.source === 'gmail';
+            return true;
+          });
+
+      const listEl = document.getElementById('items-list');
+      if (activeTab === 'gmail' && !gmailOn) {
+        listEl.innerHTML =
+          '<div class="card">' +
+            '<h4 class="card-title">Gmail Connector is disabled (opt-in)</h4>' +
+            '<div class="muted" style="margin:6px 0 10px 0;">Enable the Gmail Connector to scan unread emails for concrete actions required (approve, reply, review, decide, schedule, task). Informational and FYI emails are automatically dropped.</div>' +
+            '<button type="button" class="btn btn-primary" data-act="enable_gmail">Enable Gmail Connector</button>' +
+          '</div>';
+        return;
+      }
+
+      if (!items.length) {
+        const hint = gmailOn
+          ? 'No actionable items in this view. Click Scan now to check internal session audits and action-required Gmail.'
+          : 'No incomplete sessions detected. Click Scan now to refresh, or enable Gmail Connector in Connectors & Rules.';
+        listEl.innerHTML = '<div class="card muted">' + hint + '</div>';
+        return;
+      }
+
+      listEl.innerHTML = items.map((item) => {
+        const isGmail = item.source === 'gmail';
+        const isIncomplete = !isGmail && item.kind === 'incomplete_task';
+        const triageBtns = activeTab === 'resolved'
+          ? '<button type="button" class="btn" data-act="reopen" data-id="' + escapeHtml(item.id) + '">Reopen</button>'
+          : '<button type="button" class="btn" data-act="snooze" data-id="' + escapeHtml(item.id) + '">Snooze 1h</button>' +
+            '<button type="button" class="btn" data-act="resolve" data-id="' + escapeHtml(item.id) + '">Resolve</button>' +
+            '<button type="button" class="btn" data-act="not_useful" data-id="' + escapeHtml(item.id) + '">Not useful</button>';
+
+        if (isGmail) {
+          const actionType = String(item.actionType || 'reply').toUpperCase();
+          const deadlineBadge = item.deadlineHint
+            ? '<span class="badge badge-warn">Due: ' + escapeHtml(item.deadlineHint) + '</span>'
+            : '';
+          const actionBox =
+            '<div class="action-callout">' +
+              '<div class="callout-head"><strong>Action Required (' + escapeHtml(actionType) + ')</strong>' + deadlineBadge + '</div>' +
+              '<div>' + escapeHtml(item.actionSummary || item.subtitle) + '</div>' +
+            '</div>';
+          const draftBox = item.draftPayload
+            ? '<div class="draft-box"><strong>Prepared Reply Preview (reversible):</strong>\nTo: ' +
+              escapeHtml(item.draftPayload.to) + '\nSubject: ' + escapeHtml(item.draftPayload.subject) +
+              '\n\n' + escapeHtml(item.draftPayload.body) + '</div>'
+            : '';
+          const linked = item.relatedConversationId
+            ? '<div class="muted" style="margin-top:4px;">Linked session: ' + escapeHtml(item.relatedConversationTitle || item.relatedConversationId) + '</div>'
+            : '';
+          const primaryBtn = snapshot.allowGmailDrafts
+            ? '<button type="button" class="btn btn-primary" data-act="create_draft" data-id="' + escapeHtml(item.id) + '">Create Gmail Draft</button>'
+            : '<button type="button" class="btn btn-primary" data-act="handoff" data-id="' + escapeHtml(item.id) + '">Draft in Session</button>';
+          const secondaryBtn =
+            '<button type="button" class="btn" data-act="copy_draft" data-id="' + escapeHtml(item.id) + '">Copy</button>' +
+            '<button type="button" class="btn" data-act="handoff" data-id="' + escapeHtml(item.id) + '">Discuss</button>';
+
+          return '<div class="card">' +
+            '<div class="card-head">' +
+              '<div><h4 class="card-title">' + escapeHtml(item.title) + '</h4>' +
+              '<div class="muted">From ' + escapeHtml(item.from || 'unknown sender') + '</div>' + linked + '</div>' +
+              '<span class="badge badge-action">Gmail · ' + escapeHtml(actionType) + ' · P' + escapeHtml(item.priority || 50) + '</span>' +
+            '</div>' +
+            actionBox +
+            draftBox +
+            '<div class="actions">' +
+              '<div class="action-group">' + primaryBtn + secondaryBtn + '</div>' +
+              '<div class="action-group">' + triageBtns + '</div>' +
+            '</div>' +
+          '</div>';
+        }
+
+        // Session card (Task Incomplete audit or Follow-up)
+        const gapsHtml = isIncomplete && Array.isArray(item.gaps) && item.gaps.length
+          ? '<div class="gap-callout"><strong>Missing Gaps Detected:</strong><ul class="gap-list">' +
+              item.gaps.map((g) => '<li>' + escapeHtml(g) + '</li>').join('') +
+            '</ul>' +
+            (Array.isArray(item.editedFiles) && item.editedFiles.length
+              ? '<div class="muted" style="margin-top:4px;">Edited files: ' + escapeHtml(item.editedFiles.join(', ')) + '</div>'
+              : '') +
+            '</div>'
+          : '';
+        const primaryBtn = isIncomplete
+          ? '<button type="button" class="btn btn-primary" data-act="resume_incomplete" data-id="' + escapeHtml(item.id) + '">' + escapeHtml(item.actionLabel || 'Prompt Session to Finish') + '</button>'
+          : '<button type="button" class="btn btn-primary" data-act="open_session" data-id="' + escapeHtml(item.id) + '">Open Session</button>';
+        const secondaryBtn = isIncomplete
+          ? '<button type="button" class="btn" data-act="open_session" data-id="' + escapeHtml(item.id) + '">Open Session</button>'
+          : '<button type="button" class="btn" data-act="handoff" data-id="' + escapeHtml(item.id) + '">Follow Up</button>';
+        const badgeCls = isIncomplete ? 'badge badge-warn' : 'badge';
+        const badgeTxt = isIncomplete ? ('Task Incomplete · P' + escapeHtml(item.priority || 85)) : ('Session · P' + escapeHtml(item.priority || 50));
+
+        return '<div class="card' + (isIncomplete ? ' card-incomplete' : '') + '">' +
+          '<div class="card-head">' +
+            '<div><h4 class="card-title">' + escapeHtml(item.title) + '</h4>' +
+            '<div class="muted">' + escapeHtml(item.subtitle) + '</div></div>' +
+            '<span class="' + badgeCls + '">' + badgeTxt + '</span>' +
+          '</div>' +
+          gapsHtml +
+          '<div class="actions">' +
+            '<div class="action-group">' + primaryBtn + secondaryBtn + '</div>' +
+            '<div class="action-group">' + triageBtns + '</div>' +
+          '</div>' +
+        '</div>';
+      }).join('');
+    }
+
+    async function loadState() {
+      try {
+        const res = await apiFetch('/api/proactive/state', { method: 'GET' });
+        if (res.ok) {
+          snapshot = await res.json();
+          render();
+        }
+      } catch (err) {
+        document.getElementById('status-meta').textContent = 'Offline preview mode';
+      }
+    }
+
+    async function setGmailConnector(enabled) {
+      await apiFetch('/api/proactive/settings', {
+        method: 'POST',
+        body: JSON.stringify({ gmailConnectorEnabled: Boolean(enabled) })
+      });
+      if (enabled) {
+        await apiFetch('/api/proactive/scan', { method: 'POST', body: JSON.stringify({ bypassCooldown: true }) });
+        showToast('Gmail Connector enabled (action-only filter active)');
+      } else {
+        showToast('Gmail Connector disabled');
+      }
+      await loadState();
+    }
+
+    async function handleItemAction(act, itemId) {
+      if (act === 'enable_gmail') {
+        await setGmailConnector(true);
+        return;
+      }
+      const pool = (snapshot && snapshot.items || []).concat(snapshot && snapshot.resolved || []);
+      const item = pool.find((x) => x.id === itemId);
+      if (!item) return;
+
+      if (act === 'resume_incomplete' && item.relatedConversationId) {
+        if (window.sidecar && window.sidecar.agent && window.sidecar.agent.sendMessage) {
+          await window.sidecar.agent.sendMessage(item.actionPrompt, item.relatedConversationId);
+        }
+        if (window.sidecar && window.sidecar.ui && window.sidecar.ui.toggleConversation) {
+          window.sidecar.ui.toggleConversation(item.relatedConversationId, { split: 'right' });
+        }
+        await apiFetch('/api/proactive/triage', { method: 'POST', body: JSON.stringify({ itemId, action: 'acted' }) });
+        showToast('Prompted session to finish remaining gaps');
+        await loadState();
+        return;
+      }
+      if (act === 'open_session' && item.relatedConversationId) {
+        if (window.sidecar && window.sidecar.ui && window.sidecar.ui.toggleConversation) {
+          window.sidecar.ui.toggleConversation(item.relatedConversationId, { split: 'right' });
+        }
+        await apiFetch('/api/proactive/triage', { method: 'POST', body: JSON.stringify({ itemId, action: 'acted' }) });
+        await loadState();
+        return;
+      }
+      if (act === 'handoff') {
+        if (window.sidecar && window.sidecar.agent) {
+          if (item.relatedConversationId && window.sidecar.agent.sendMessage) {
+            await window.sidecar.agent.sendMessage(item.actionPrompt, item.relatedConversationId);
+            if (window.sidecar.ui && window.sidecar.ui.toggleConversation) {
+              window.sidecar.ui.toggleConversation(item.relatedConversationId, { split: 'right' });
+            }
+          } else if (window.sidecar.agent.startConversation) {
+            await window.sidecar.agent.startConversation(item.actionPrompt, item.title);
+          }
+        }
+        await apiFetch('/api/proactive/triage', { method: 'POST', body: JSON.stringify({ itemId, action: 'acted' }) });
+        await loadState();
+        return;
+      }
+      if (act === 'create_draft') {
+        const res = await apiFetch('/api/proactive/draft', { method: 'POST', body: JSON.stringify({ itemId }) });
+        const data = await res.json();
+        showToast(data.ok ? ('Gmail draft staged (' + (data.draftId || 'ok') + ')') : ('Draft failed: ' + (data.error || 'auth required')));
+        await loadState();
+        return;
+      }
+      if (act === 'copy_draft' && item.draftPayload) {
+        if (navigator.clipboard) {
+          await navigator.clipboard.writeText(item.draftPayload.body || '');
+        }
+        showToast('Draft reply copied to clipboard');
+        return;
+      }
+      if (act === 'resolve') {
+        await apiFetch('/api/proactive/triage', { method: 'POST', body: JSON.stringify({ itemId, action: 'resolve' }) });
+        showToast('Resolved: ' + item.title, itemId);
+        await loadState();
+        return;
+      }
+      if (act === 'snooze') {
+        await apiFetch('/api/proactive/triage', { method: 'POST', body: JSON.stringify({ itemId, action: 'snooze', snoozeMinutes: 60 }) });
+        showToast('Snoozed for 1 hour');
+        await loadState();
+        return;
+      }
+      if (act === 'not_useful') {
+        await apiFetch('/api/proactive/triage', {
+          method: 'POST',
+          body: JSON.stringify({ itemId, action: 'not_useful', note: item.from || item.title })
+        });
+        showToast('Feedback recorded into Learned Preferences');
+        await loadState();
+        return;
+      }
+      if (act === 'reopen') {
+        await apiFetch('/api/proactive/triage', { method: 'POST', body: JSON.stringify({ itemId, action: 'reopen' }) });
+        await loadState();
+      }
+    }
+
+    document.getElementById('items-list').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-act]');
+      if (!btn) return;
+      handleItemAction(btn.getAttribute('data-act'), btn.getAttribute('data-id'));
+    });
+
+    document.getElementById('tabs').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-tab]');
+      if (!btn) return;
+      activeTab = btn.getAttribute('data-tab');
+      document.querySelectorAll('.btn-tab').forEach((b) => b.classList.toggle('active', b === btn));
+      render();
+    });
+
+    document.getElementById('btn-scan').addEventListener('click', async () => {
+      await apiFetch('/api/proactive/scan', { method: 'POST', body: JSON.stringify({ bypassCooldown: true }) });
+      await loadState();
+    });
+
+    document.getElementById('btn-pause').addEventListener('click', async () => {
+      const nextPaused = !(snapshot && snapshot.paused);
+      await apiFetch('/api/proactive/settings', { method: 'POST', body: JSON.stringify({ paused: nextPaused }) });
+      await loadState();
+    });
+
+    document.getElementById('btn-rules').addEventListener('click', () => {
+      document.getElementById('rules-panel').classList.toggle('hidden');
+    });
+
+    document.getElementById('chk-gmail-connector').addEventListener('change', async (e) => {
+      await setGmailConnector(Boolean(e.target.checked));
+    });
+
+    document.getElementById('btn-save-rules').addEventListener('click', async () => {
+      const explicitRules = document.getElementById('rules-input').value;
+      const gmailConnectorEnabled = document.getElementById('chk-gmail-connector').checked;
+      const allowGmailDrafts = document.getElementById('chk-drafts').checked;
+      await apiFetch('/api/proactive/preferences', { method: 'POST', body: JSON.stringify({ explicitRules }) });
+      await apiFetch('/api/proactive/settings', { method: 'POST', body: JSON.stringify({ gmailConnectorEnabled, allowGmailDrafts }) });
+      showToast('Rules & connector settings saved');
+      await loadState();
+    });
+
+    document.getElementById('btn-clear-learned').addEventListener('click', async () => {
+      await apiFetch('/api/proactive/preferences', { method: 'POST', body: JSON.stringify({ clearLearned: true }) });
+      showToast('Learned preferences cleared');
+      await loadState();
+    });
+
+    document.getElementById('btn-undo').addEventListener('click', async () => {
+      if (!lastUndoItemId) return;
+      await apiFetch('/api/proactive/triage', { method: 'POST', body: JSON.stringify({ itemId: lastUndoItemId, action: 'reopen' }) });
+      document.getElementById('undo-toast').classList.add('hidden');
+      await loadState();
+    });
+
+    loadState();
+    try {
+      const es = new EventSource('/api/proactive/stream');
+      es.addEventListener('state', (evt) => {
+        snapshot = JSON.parse(evt.data);
+        render();
+      });
+    } catch (_) {}
+  </script>
+</body>
+</html>

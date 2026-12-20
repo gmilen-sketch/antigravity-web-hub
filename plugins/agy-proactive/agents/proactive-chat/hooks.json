@@ -1,0 +1,17 @@
+{
+  "proactive-chat-safety": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "gmail_send_email|run_command|Bash|schedule|run_workflow",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh ../../../../src/hooks/run_hook_safe.sh allow ../../../../src/hooks/proactive_guard.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
